@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Todoist AI Summary</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📝 Todoist AI Summary</h1>
+            <p class="subtitle">Generate AI-friendly summaries of your Todoist tasks</p>
+        </header>
+
+        <div id="connection-section" class="section">
+            <div id="connection-status" class="status-box">
+                <span id="status-indicator" class="status-dot disconnected"></span>
+                <span id="status-text">Not connected</span>
+            </div>
+
+            <div id="connect-form">
+                <input
+                    type="password"
+                    id="api-token"
+                    placeholder="Enter your Todoist API token"
+                    class="input-field"
+                />
+                <button id="connect-btn" class="btn btn-primary">Connect</button>
+            </div>
+
+            <div id="disconnect-section" style="display: none;">
+                <button id="disconnect-btn" class="btn btn-secondary">Disconnect</button>
+            </div>
+
+            <p class="help-text">
+                Get your API token from
+                <a href="https://todoist.com/app/settings/integrations/developer" target="_blank">
+                    Todoist Settings → Integrations → Developer
+                </a>
+            </p>
+        </div>
+
+        <div id="controls-section" class="section" style="display: none;">
+            <div class="controls-grid">
+                <div class="control-group">
+                    <label for="project-filter">Filter by Project:</label>
+                    <select id="project-filter" class="input-field">
+                        <option value="">All Projects</option>
+                    </select>
+                </div>
+
+                <div class="control-group">
+                    <label for="format-select">Output Format:</label>
+                    <select id="format-select" class="input-field">
+                        <option value="markdown">Markdown</option>
+                        <option value="structured">Structured (AI-optimized)</option>
+                        <option value="plain">Plain Text</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="checkbox-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="include-details" checked>
+                    <span>Include subtasks, labels, and descriptions</span>
+                </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="include-comments">
+                    <span>Include comments (slower - requires extra API calls)</span>
+                </label>
+            </div>
+
+            <div class="button-group">
+                <button id="fetch-tasks-btn" class="btn btn-primary">View Tasks</button>
+                <button id="generate-summary-btn" class="btn btn-success">Generate Summary</button>
+            </div>
+        </div>
+
+        <div id="results-section" class="section" style="display: none;">
+            <div class="results-header">
+                <h2 id="results-title">Results</h2>
+                <button id="copy-btn" class="btn btn-secondary">Copy to Clipboard</button>
+            </div>
+
+            <div id="task-stats" class="stats-bar"></div>
+
+            <pre id="output"><code id="output-content">Your results will appear here...</code></pre>
+        </div>
+
+        <div id="error-section" class="section error-box" style="display: none;">
+            <strong>Error:</strong> <span id="error-message"></span>
+        </div>
+
+        <div id="loading" class="loading" style="display: none;">
+            <div class="spinner"></div>
+            <p>Loading...</p>
+        </div>
+    </div>
+
+    <footer>
+        <p>
+            Built for seamless integration with AI assistants like Claude
+        </p>
+    </footer>
+
+    <script>
+        const API_BASE = '';
+        let isConnected = false;
+
+        // DOM elements
+        const connectBtn = document.getElementById('connect-btn');
+        const disconnectBtn = document.getElementById('disconnect-btn');
+        const apiTokenInput = document.getElementById('api-token');
+        const connectForm = document.getElementById('connect-form');
+        const disconnectSection = document.getElementById('disconnect-section');
+        const controlsSection = document.getElementById('controls-section');
+        const resultsSection = document.getElementById('results-section');
+        const errorSection = document.getElementById('error-section');
+        const loading = document.getElementById('loading');
+        const statusIndicator = document.getElementById('status-indicator');
+        const statusText = document.getElementById('status-text');
+        const projectFilter = document.getElementById('project-filter');
+        const formatSelect = document.getElementById('format-select');
+        const includeDetailsCheckbox = document.getElementById('include-details');
+        const includeCommentsCheckbox = document.getElementById('include-comments');
+        const fetchTasksBtn = document.getElementById('fetch-tasks-btn');
+        const generateSummaryBtn = document.getElementById('generate-summary-btn');
+        const outputContent = document.getElementById('output-content');
+        const copyBtn = document.getElementById('copy-btn');
+        const taskStats = document.getElementById('task-stats');
+        const errorMessage = document.getElementById('error-message');
+
+        // Check connection status on load
+        async function checkStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/api/status`);
+                const data = await response.json();
+                updateConnectionUI(data.connected);
+
+                if (data.connected) {
+                    await loadProjects();
+                }
+            } catch (error) {
+                console.error('Failed to check status:', error);
+            }
+        }
+
+        // Update UI based on connection status
+        function updateConnectionUI(connected) {
+            isConnected = connected;
+
+            if (connected) {
+                statusIndicator.className = 'status-dot connected';
+                statusText.textContent = 'Connected to Todoist';
+                connectForm.style.display = 'none';
+                disconnectSection.style.display = 'block';
+                controlsSection.style.display = 'block';
+            } else {
+                statusIndicator.className = 'status-dot disconnected';
+                statusText.textContent = 'Not connected';
+                connectForm.style.display = 'block';
+                disconnectSection.style.display = 'none';
+                controlsSection.style.display = 'none';
+                resultsSection.style.display = 'none';
+            }
+        }
+
+        // Show loading spinner
+        function showLoading(show) {
+            loading.style.display = show ? 'flex' : 'none';
+        }
+
+        // Show error message
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorSection.style.display = 'block';
+            setTimeout(() => {
+                errorSection.style.display = 'none';
+            }, 5000);
+        }
+
+        // Connect to Todoist
+        connectBtn.addEventListener('click', async () => {
+            const token = apiTokenInput.value.trim();
+
+            if (!token) {
+                showError('Please enter your API token');
+                return;
+            }
+
+            showLoading(true);
+
+            try {
+                const response = await fetch(`${API_BASE}/api/connect`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ api_token: token })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    updateConnectionUI(true);
+                    await loadProjects();
+                    apiTokenInput.value = '';
+                } else {
+                    showError(data.error || 'Failed to connect');
+                }
+            } catch (error) {
+                showError('Network error: ' + error.message);
+            } finally {
+                showLoading(false);
+            }
+        });
+
+        // Disconnect from Todoist
+        disconnectBtn.addEventListener('click', async () => {
+            showLoading(true);
+
+            try {
+                const response = await fetch(`${API_BASE}/api/disconnect`, {
+                    method: 'POST'
+                });
+
+                if (response.ok) {
+                    updateConnectionUI(false);
+                    projectFilter.innerHTML = '<option value="">All Projects</option>';
+                }
+            } catch (error) {
+                showError('Failed to disconnect: ' + error.message);
+            } finally {
+                showLoading(false);
+            }
+        });
+
+        // Load projects for filter
+        async function loadProjects() {
+            try {
+                const response = await fetch(`${API_BASE}/api/projects`);
+                const data = await response.json();
+
+                if (response.ok) {
+                    projectFilter.innerHTML = '<option value="">All Projects</option>';
+                    data.projects.forEach(project => {
+                        const option = document.createElement('option');
+                        option.value = project.id;
+                        option.textContent = project.name;
+                        projectFilter.appendChild(option);
+                    });
+                }
+            } catch (error) {
+                console.error('Failed to load projects:', error);
+            }
+        }
+
+        // Fetch and display tasks
+        fetchTasksBtn.addEventListener('click', async () => {
+            showLoading(true);
+
+            try {
+                const projectId = projectFilter.value;
+                const url = projectId
+                    ? `${API_BASE}/api/tasks?project_id=${projectId}`
+                    : `${API_BASE}/api/tasks`;
+
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (response.ok) {
+                    displayTasks(data.tasks);
+                } else {
+                    showError(data.error || 'Failed to fetch tasks');
+                }
+            } catch (error) {
+                showError('Network error: ' + error.message);
+            } finally {
+                showLoading(false);
+            }
+        });
+
+        // Generate summary
+        generateSummaryBtn.addEventListener('click', async () => {
+            showLoading(true);
+
+            try {
+                const projectId = projectFilter.value;
+                const format = formatSelect.value;
+                const includeDetails = includeDetailsCheckbox.checked;
+                const includeComments = includeCommentsCheckbox.checked;
+
+                let url = `${API_BASE}/api/summary?format=${format}&include_details=${includeDetails}&include_comments=${includeComments}`;
+                if (projectId) {
+                    url += `&project_id=${projectId}`;
+                }
+
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (response.ok) {
+                    displaySummary(data);
+                } else {
+                    showError(data.error || 'Failed to generate summary');
+                }
+            } catch (error) {
+                showError('Network error: ' + error.message);
+            } finally {
+                showLoading(false);
+            }
+        });
+
+        // Display tasks as JSON
+        function displayTasks(tasks) {
+            outputContent.textContent = JSON.stringify(tasks, null, 2);
+            taskStats.innerHTML = `<strong>Total Tasks:</strong> ${tasks.length}`;
+            resultsSection.style.display = 'block';
+            document.getElementById('results-title').textContent = 'Tasks';
+        }
+
+        // Display summary
+        function displaySummary(data) {
+            outputContent.textContent = data.summary;
+            const detailsText = data.includes_details ? 'with subtasks, labels, descriptions' : 'basic info only';
+            taskStats.innerHTML = `
+                <strong>Format:</strong> ${data.format} |
+                <strong>Tasks Included:</strong> ${data.task_count} |
+                <strong>Details:</strong> ${detailsText}
+            `;
+            resultsSection.style.display = 'block';
+            document.getElementById('results-title').textContent = 'Summary';
+        }
+
+        // Copy to clipboard
+        copyBtn.addEventListener('click', () => {
+            const text = outputContent.textContent;
+            navigator.clipboard.writeText(text).then(() => {
+                const originalText = copyBtn.textContent;
+                copyBtn.textContent = 'Copied!';
+                copyBtn.classList.add('btn-success');
+
+                setTimeout(() => {
+                    copyBtn.textContent = originalText;
+                    copyBtn.classList.remove('btn-success');
+                }, 2000);
+            }).catch(err => {
+                showError('Failed to copy to clipboard');
+            });
+        });
+
+        // Allow Enter key to connect
+        apiTokenInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                connectBtn.click();
+            }
+        });
+
+        // Initialize
+        checkStatus();
+    </script>
+</body>
+</html>
